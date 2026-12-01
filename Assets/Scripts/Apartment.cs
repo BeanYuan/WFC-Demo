@@ -1,0 +1,201 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using Random = System.Random;
+
+public sealed class Apartment
+{
+    public enum Use { Living, Kitchen, Bedroom, Bath, Foyer, Outside }
+    public enum Piece { Sofa, CoffeeTable, Counter, DiningTable, Bed, Wardrobe, Basin, Toilet }
+    public class Room { public Use Use; public RectInt Bounds; }
+    public class Item { public Piece Kind; public RectInt Bounds; public Vector2Int Front, Facing; }
+
+    public readonly List<Room> Rooms = new List<Room>();
+    public readonly List<Item> Items = new List<Item>();
+    public readonly Dictionary<Vector2Int, Use> Floor = new Dictionary<Vector2Int, Use>();
+    public readonly HashSet<(Vector2Int, Vector2Int)> Doors = new HashSet<(Vector2Int, Vector2Int)>();
+    public Vector2Int Entry, OutsideEntry;
+
+    public static Apartment Generate(int seed)
+    {
+        var rng = new Random(seed);
+        var types = new List<Use> { Use.Living, Use.Kitchen, Use.Bedroom, Use.Bath };
+        if (rng.Next(2) == 0) types.Add(Use.Foyer);
+        if (rng.Next(2) == 0) types.Add(Use.Outside);
+        var states = RoomOptions(types);
+        var neighbors = new int[9][];
+        var options = new List<Room>[9];
+        for (int cell = 0; cell < 9; cell++)
+        {
+            var position = new Vector2Int(cell % 3, cell / 3);
+            options[cell] = states.FindAll(room => room.Bounds.Contains(position));
+            neighbors[cell] = Enumerable.Range(0, 9).Where(other => other != cell).ToArray();
+        }
+
+        Apartment result = null;
+        bool AcceptLayout(Room[] layout)
+        {
+            var rooms = layout.Distinct().ToList();
+            if (rooms.Count != types.Count) return false;
+            var plan = new Apartment();
+            plan.CreateFloor(rooms);
+            if (!plan.OpenDoors(rng) || !plan.PlaceFurniture(rng)) return false;
+            result = plan;
+            return true;
+        }
+        Wave.Solve(options, neighbors, rng, (i, a, j, b) => RoomsFit(a, b), AcceptLayout);
+        return result ?? throw new InvalidOperationException("No usable apartment");
+    }
+
+    static bool RoomsFit(Room a, Room b)
+    {
+        if (a == b) return true;
+        return a.Use != b.Use && !a.Bounds.Overlaps(b.Bounds);
+    }
+
+    static List<Room> RoomOptions(List<Use> types)
+    {
+        var result = new List<Room>();
+        var grid = new RectInt(0, 0, 3, 3);
+        foreach (Use use in types)
+        {
+            foreach (var p in grid.allPositionsWithin)
+            {
+                foreach (var end in grid.allPositionsWithin)
+                {
+                    if (end.x < p.x || end.y < p.y) continue;
+                    var bounds = new RectInt(p, end - p + Vector2Int.one);
+                    int area = bounds.width * bounds.height;
+                    if (area > 4 || (use == Use.Living && area == 1)) continue;
+                    if ((use == Use.Bath || use == Use.Foyer || use == Use.Outside) && area != 1) continue;
+                    if (use == Use.Outside && (p.x == 1 || p.y == 1)) continue;
+                    result.Add(new Room { Use = use, Bounds = bounds });
+                }
+            }
+        }
+        return result;
+    }
+
+    void CreateFloor(List<Room> shapes)
+    {
+        foreach (var shape in shapes)
+        {
+            if (shape.Use == Use.Outside) continue;
+            var bounds = new RectInt(shape.Bounds.position * 4, shape.Bounds.size * 4);
+            Rooms.Add(new Room { Use = shape.Use, Bounds = bounds });
+            foreach (var cell in bounds.allPositionsWithin) Floor.Add(cell, shape.Use);
+        }
+    }
+
+    bool OpenDoors(Random rng)
+    {
+        var entryRoom = Rooms.Any(r => r.Use == Use.Foyer) ? Use.Foyer : Use.Living;
+        var edges = new List<(Vector2Int a, Vector2Int b)>();
+        foreach (var cell in Floor.Keys)
+            foreach (var direction in Island.Directions) edges.Add((cell, cell + direction));
+        edges = edges.OrderBy(edge => rng.Next()).ToList();
+        var entries = edges.Where(e => Floor[e.a] == entryRoom && !Floor.ContainsKey(e.b)).ToList();
+        if (entries.Count == 0) return false;
+        (Entry, OutsideEntry) = entries[0];
+        Doors.Add(entries[0]);
+        bool Join(Use from, params Use[] to)
+        {
+            foreach (var e in edges)
+            {
+                if (Floor[e.a] != from || !Floor.TryGetValue(e.b, out var use) || !to.Contains(use)) continue;
+                Doors.Add(e);
+                Doors.Add((e.b, e.a));
+                return true;
+            }
+            return false;
+        }
+        if (!Join(Use.Kitchen, Use.Living)) return false;
+        if (entryRoom == Use.Foyer && !Join(Use.Foyer, Use.Living, Use.Kitchen)) return false;
+        if (!Join(Use.Bedroom, Use.Living, Use.Foyer)) return false;
+        return Join(Use.Bath, Use.Living, Use.Foyer);
+    }
+
+    static readonly Piece[][] Sets ={ new[]{Piece.Sofa,Piece.CoffeeTable},new[]{Piece.Counter,Piece.DiningTable},
+        new[]{Piece.Bed,Piece.Wardrobe},new[]{Piece.Basin,Piece.Toilet} };
+    static readonly Vector2Int[] Sizes ={new Vector2Int(3,1),new Vector2Int(1,1),new Vector2Int(3,1),
+        new Vector2Int(2,1),new Vector2Int(2,3),new Vector2Int(2,1),Vector2Int.one,Vector2Int.one};
+
+    bool PlaceFurniture(Random rng)
+    {
+        var reserved = new HashSet<Vector2Int>(Doors.Select(e => e.Item1));
+        foreach (var room in Rooms)
+        {
+            if (room.Use == Use.Foyer) continue;
+            foreach (var kind in Sets[(int)room.Use])
+                if (!PlaceItem(room, kind, reserved, rng)) return false;
+        }
+        return true;
+    }
+
+    bool PlaceItem(Room room, Piece kind, HashSet<Vector2Int> doorCells, Random rng)
+    {
+        var positions = new List<Vector2Int>();
+        foreach (var p in room.Bounds.allPositionsWithin) positions.Add(p);
+        foreach (var position in positions.OrderBy(p => rng.Next()))
+        {
+            foreach (var direction in Island.Directions.OrderBy(d => rng.Next()))
+            {
+                var item = MakeItem(kind, position, direction);
+                if (!FitsRoom(room, item, doorCells)) continue;
+                Items.Add(item);
+                if (IsWalkable()) return true;
+                Items.RemoveAt(Items.Count - 1);
+            }
+        }
+        return false;
+    }
+
+    static Item MakeItem(Piece kind, Vector2Int position, Vector2Int direction)
+    {
+        var size = Sizes[(int)kind];
+        if (direction.x != 0) size = new Vector2Int(size.y, size.x);
+        var bounds = new RectInt(position, size);
+        var front = position + size / 2;
+        if (direction.x != 0) front.x = direction.x > 0 ? bounds.xMax : bounds.xMin - 1;
+        else front.y = direction.y > 0 ? bounds.yMax : bounds.yMin - 1;
+        return new Item { Kind = kind, Bounds = bounds, Front = front, Facing = direction };
+    }
+
+    bool FitsRoom(Room room, Item item, HashSet<Vector2Int> doorCells)
+    {
+        var bounds = item.Bounds;
+        if (!room.Bounds.Contains(bounds.max - Vector2Int.one) || !room.Bounds.Contains(item.Front)) return false;
+        if (doorCells.Any(bounds.Contains)) return false;
+        foreach (var other in Items)
+        {
+            if (other.Bounds.Overlaps(bounds)) return false;
+            if (other.Bounds.Contains(item.Front) || bounds.Contains(other.Front)) return false;
+        }
+        if (item.Kind == Piece.CoffeeTable || item.Kind == Piece.DiningTable) return true;
+        int depth = item.Facing.x == 0 ? bounds.height : bounds.width;
+        var behind = item.Front - item.Facing * (depth + 1);
+        return !room.Bounds.Contains(behind);
+    }
+
+    public bool IsWalkable()
+    {
+        var blocked = new HashSet<Vector2Int>();
+        foreach (var item in Items) foreach (var p in item.Bounds.allPositionsWithin) blocked.Add(p);
+        if (blocked.Contains(Entry)) return false;
+        var seen = new HashSet<Vector2Int> { Entry };
+        var queue = new Queue<Vector2Int>(); queue.Enqueue(Entry);
+        while (queue.Count > 0)
+        {
+            var p = queue.Dequeue();
+            foreach (var d in Island.Directions)
+            {
+                var n = p + d;
+                if (!Floor.TryGetValue(n, out var use) || blocked.Contains(n)) continue;
+                if (use != Floor[p] && !Doors.Contains((p, n))) continue;
+                if (seen.Add(n)) queue.Enqueue(n);
+            }
+        }
+        return seen.Count + blocked.Count == Floor.Count && Items.All(item => seen.Contains(item.Front));
+    }
+}
