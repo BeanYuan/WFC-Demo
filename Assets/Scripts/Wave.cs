@@ -5,7 +5,7 @@ using System.Linq;
 public static class Wave
 {
     public static T[] Solve<T>(List<T>[] initial, int[][] neighbors, Random random,
-        Func<int, T, int, T, bool> fits, Func<T[], bool> accept = null)
+        Func<int, T, int, T, bool> fits, Func<T[], bool> accept = null, Action<List<T>[]> record = null)
     {
         bool Propagate(List<T>[] options, Queue<int> changed)
         {
@@ -46,14 +46,17 @@ public static class Wave
             {
                 var result = options.Select(list => list[0]).ToArray();
                 if (accept != null && !accept(result)) return null;
+                record?.Invoke(options);
                 return result;
             }
             foreach (T state in options[cell].OrderBy(value => random.Next()))
             {
-                var next = options.Select(list => new List<T>(list)).ToArray();
+                var next = (List<T>[])options.Clone();
                 next[cell] = new List<T> { state };
                 var result = Search(next, new Queue<int>(new[] { cell }));
-                if (result != null) return result;
+                if (result == null) continue;
+                record?.Invoke(options);
+                return result;
             }
             return null;
         }

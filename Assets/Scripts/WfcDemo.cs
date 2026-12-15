@@ -12,7 +12,13 @@ public class WfcDemo : MonoBehaviour
     Transform world, trail;
     Island island;
     Apartment apartment;
-    int routeIndex;
+    Transform[] tiles;
+    int fixedTiles;
+    public int Stage { get; private set; }
+    int RoomsStage => apartment.LayoutSteps.Count + 1;
+    public int LastStage => Indoors ? RoomsStage + apartment.Items.Count + 2 : 8;
+    static readonly string[] StageNames = { "Coastline", "East and west approaches", "Initial height constraints",
+        "WFC in progress", "Completed terrain", "Two coastal entries and one summit" };
     float angle = -22, zoom = 1;
 
     void Start()
@@ -23,23 +29,27 @@ public class WfcDemo : MonoBehaviour
 
     public void Generate()
     {
-        Remove(world);
-        world = new GameObject("Demo").transform;
-        world.SetParent(transform);
-        trail = null; routeIndex = 0;
         if (Indoors)
         {
-            apartment = Apartment.Generate(Seed);
-            DrawApartment();
+            apartment = Apartment.Generate(Seed, true);
         }
         else
         {
-            island = Island.Generate(Seed);
+            island = Island.Generate(Seed, true);
+            ResetWorld();
             DrawIsland();
-            DrawRoute();
         }
+        ShowStage(0);
         CameraPosition();
         Debug.Log((Indoors ? "Interior" : "Island") + " ready, seed " + Seed);
+    }
+
+    void ResetWorld()
+    {
+        Remove(world);
+        world = new GameObject("Demo").transform;
+        world.SetParent(transform);
+        trail = null;
     }
 
     void Remove(Transform obj)
@@ -63,22 +73,56 @@ public class WfcDemo : MonoBehaviour
 
     void DrawIsland()
     {
-        Shape(PrimitiveType.Cube, new Vector3(0, -.18f, 0), new Vector3(48, .3f, 39), Paint.Blue);
-        for (int i = 0; i < island.Cells.Length; i++)
-        {
-            int h = island.Height[i];
-            var top = Surface(i);
-            Paint color = h == 1 ? Paint.Sand : Paint.Green;
-            var center = new Vector3(top.x, h / 2f, top.z);
-            Shape(PrimitiveType.Cube, center, new Vector3(2.2f, h, 1.65f), color);
-        }
+        Shape(PrimitiveType.Cube, new Vector3(0, -.18f, 0), new Vector3(100, .3f, 78), Paint.Blue);
+        tiles = new Transform[island.Cells.Length];
+        for (int i = 0; i < tiles.Length; i++)
+            tiles[i] = Shape(PrimitiveType.Cube, Vector3.zero, Vector3.one, Paint.Sand);
     }
 
-    void DrawRoute()
+    public void ShowStage(int stage)
     {
+        Stage = Mathf.Clamp(stage, 0, LastStage);
+        if (Indoors)
+        {
+            ResetWorld();
+            DrawApartment();
+            return;
+        }
         Remove(trail);
-        trail = new GameObject("Route").transform; trail.SetParent(world);
-        var route = island.Routes[routeIndex];
+        trail = null;
+        int[] heights = Stage == 1 ? island.Ridge : Stage == 2 ? island.InitialWave :
+            Stage == 3 ? island.MiddleWave : island.Height;
+        fixedTiles = 0;
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            int h = Stage == 0 ? 0 : heights[i];
+            if (h > 0) fixedTiles++;
+            float size = h == 0 ? .32f : h;
+            Paint color = h == 1 ? Paint.Sand : Paint.Green;
+            if (Stage == 0) color = Paint.Sand;
+            else if (h == 0) color = Paint.Gray;
+            else if (Stage == 1) color = i == island.Peak ? Paint.White :
+                island.Cells[i].x > island.Cells[island.Peak].x ? Paint.Yellow : Paint.Red;
+            var pos = island.Cells[i];
+            tiles[i].position = new Vector3(pos.x * 2.2f, size / 2, pos.y * 1.65f);
+            tiles[i].localScale = new Vector3(2.2f, size, 1.65f);
+            tiles[i].GetComponent<Renderer>().sharedMaterial = Colors[(int)color];
+        }
+        if (Stage < 5) return;
+        trail = new GameObject("Route").transform;
+        trail.SetParent(world);
+        for (int side = 0; side < island.Routes.Count; side++)
+        {
+            var route = island.Routes[side];
+            var color = side == 0 ? Paint.Yellow : Paint.Red;
+            Shape(PrimitiveType.Sphere, Surface(route[0]) + Vector3.up * .4f, Vector3.one * .72f, color, trail);
+            if (Stage == 6 + side || Stage == LastStage) DrawRoute(route, color);
+        }
+        Shape(PrimitiveType.Cylinder, Surface(island.Peak) + Vector3.up * .55f, new Vector3(.32f, .54f, .32f), Paint.White, trail);
+    }
+
+    void DrawRoute(List<int> route, Paint color)
+    {
         var points = new List<Vector3> { Surface(route[0]) + Vector3.up * .08f };
         for (int i = 1; i < route.Count; i++)
         {
@@ -90,22 +134,45 @@ public class WfcDemo : MonoBehaviour
         for (int i = 1; i < points.Count; i++)
         {
             var step = points[i] - points[i - 1];
-            var plank = Shape(PrimitiveType.Cube, (points[i] + points[i - 1]) / 2, new Vector3(.40f, .075f, step.magnitude), Paint.Yellow, trail);
+            var plank = Shape(PrimitiveType.Cube, (points[i] + points[i - 1]) / 2, new Vector3(.44f, .075f, step.magnitude), color, trail);
             plank.rotation = Quaternion.LookRotation(step);
         }
-        Shape(PrimitiveType.Sphere, points[0] + Vector3.up * .25f, Vector3.one * .45f, Paint.Red, trail);
-        Shape(PrimitiveType.Cylinder, points[points.Count - 1] + Vector3.up * .37f, new Vector3(.20f, .37f, .20f), Paint.Red, trail);
+    }
+
+    static Paint RoomColor(Apartment.Use use)
+    {
+        switch (use)
+        {
+            case Apartment.Use.Bath: return Paint.Blue;
+            case Apartment.Use.Kitchen: return Paint.Wood;
+            case Apartment.Use.Bedroom: return Paint.Green;
+            case Apartment.Use.Foyer: return Paint.White;
+            default: return Paint.Sand;
+        }
     }
 
     void DrawApartment()
     {
+        if (Stage < RoomsStage)
+        {
+            var cells = Stage == 0 ? null : apartment.LayoutSteps[Stage - 1];
+            for (int i = 0; i < 9; i++)
+            {
+                var room = cells?[i];
+                if (room != null && room.Use == Apartment.Use.Outside) continue;
+                var center = new Vector3(4 * (i % 3) + 2, -.08f, 4 * (i / 3) + 2);
+                Shape(PrimitiveType.Cube, center, new Vector3(3.86f, .16f, 3.86f),
+                    room == null ? Paint.Gray : RoomColor(room.Use));
+            }
+            return;
+        }
         foreach (var room in apartment.Rooms)
         {
             var r = room.Bounds;
             var center = new Vector3(r.center.x, -.08f, r.center.y);
-            Paint color = room.Use == Apartment.Use.Bath ? Paint.Blue : room.Use == Apartment.Use.Kitchen ? Paint.Gray : Paint.Sand;
-            Shape(PrimitiveType.Cube, center, new Vector3(r.width, .16f, r.height), color);
+            Shape(PrimitiveType.Cube, center, new Vector3(r.width, .16f, r.height), RoomColor(room.Use));
         }
+        if (Stage == RoomsStage) return;
         foreach (var cell in apartment.Floor)
         {
             foreach (var dir in Island.Directions)
@@ -119,7 +186,12 @@ public class WfcDemo : MonoBehaviour
         }
         var entry = (Vector2)(apartment.Entry + apartment.OutsideEntry) / 2 + Vector2.one * .5f;
         Shape(PrimitiveType.Cube, new Vector3(entry.x, .02f, entry.y), new Vector3(.65f, .04f, .65f), Paint.Yellow);
-        foreach (var item in apartment.Items) DrawPiece(item);
+        int count = Mathf.Min(apartment.Items.Count, Stage - RoomsStage - 1);
+        for (int i = 0; i < count; i++) DrawPiece(apartment.Items[i]);
+        if (Stage == LastStage)
+            foreach (var p in apartment.Reachable)
+                Shape(PrimitiveType.Cube, new Vector3(p.x + .5f, .02f, p.y + .5f),
+                    new Vector3(.23f, .04f, .23f), Paint.Yellow);
     }
 
     void DrawPiece(Apartment.Item item)
@@ -144,7 +216,22 @@ public class WfcDemo : MonoBehaviour
         else if (kind == Apartment.Piece.CoffeeTable || kind == Apartment.Piece.DiningTable)
         {
             Block(center, width * .55f, .48f, depth * .55f, Paint.Wood);
-            Block(center + Vector3.up * .48f, width, .12f, depth, Paint.Wood);
+            Block(center + Vector3.up * .48f, width, .12f, depth, kind == Apartment.Piece.DiningTable ? Paint.Sand : Paint.Wood);
+            if (kind == Apartment.Piece.CoffeeTable)
+            {
+                Block(center + Vector3.up * .60f, .55f, .035f, .32f, Paint.Dark);
+                Shape(PrimitiveType.Cylinder, center + new Vector3(-.12f, .72f, 0), new Vector3(.18f, .085f, .18f), Paint.White);
+                Shape(PrimitiveType.Cylinder, center + new Vector3(.14f, .685f, 0), new Vector3(.11f, .05f, .11f), Paint.White);
+            }
+        }
+        else if (kind == Apartment.Piece.Television)
+        {
+            Block(center, width, .36f, depth, Paint.Wood);
+            bool sideways = facing.x != 0;
+            Block(center + Vector3.up * .36f, sideways ? .16f : width * .9f, 1.0f,
+                sideways ? depth * .9f : .16f, Paint.Dark);
+            Block(center + Vector3.up * .43f + facing * .09f, sideways ? .025f : width * .82f,
+                .83f, sideways ? depth * .82f : .025f, Paint.Blue);
         }
         else if (kind == Apartment.Piece.Toilet || kind == Apartment.Piece.Basin)
         {
@@ -162,19 +249,20 @@ public class WfcDemo : MonoBehaviour
 
     void CameraPosition()
     {
-        var center = Indoors ? new Vector3(6, .4f, 6) : new Vector3(0, 3, 0);
-        var rotation = Quaternion.Euler(Indoors ? 54 : 39, angle, 0);
-        View.transform.SetPositionAndRotation(center - rotation * Vector3.forward * 55, rotation);
+        var center = Indoors ? new Vector3(6, .4f, 6) : new Vector3(0, island.Height[island.Peak] * .40f, 0);
+        var rotation = Quaternion.Euler(Indoors ? 54 : 32, angle, 0);
+        View.transform.SetPositionAndRotation(center - rotation * Vector3.forward * 80, rotation);
         View.orthographic = true;
-        View.orthographicSize = (Indoors ? 9f : 16f) * zoom * Mathf.Max(1, 1.4f / View.aspect);
+        View.orthographicSize = (Indoors ? 9f : Mathf.Max(24.5f, island.Height[island.Peak] * .66f)) * zoom * Mathf.Max(1, (Indoors ? 1.4f : 1.60f) / View.aspect);
     }
 
     void Update()
     {
         if (Input.GetMouseButton(1)) angle += Input.GetAxis("Mouse X") * 3;
         zoom = Mathf.Clamp(zoom - Input.mouseScrollDelta.y * .07f, .55f, 1.5f);
-        CameraPosition();
+        if (world != null) CameraPosition();
         if (Input.GetKeyDown(KeyCode.R)) { Seed = unchecked(Seed + 1); Generate(); }
+        if (Input.GetKeyDown(KeyCode.Tab)) { Indoors = !Indoors; zoom = 1; Generate(); }
         if (Input.GetKeyDown(KeyCode.Escape)) Application.Quit();
     }
 
@@ -184,13 +272,41 @@ public class WfcDemo : MonoBehaviour
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
         GUILayout.BeginArea(new Rect(10, 10, 850, 85));
         GUILayout.BeginHorizontal();
-        if (GUILayout.Button(Indoors ? "Switch to Island" : "Switch to Interior")) { Indoors = !Indoors; zoom = 1; Generate(); }
-        if (GUILayout.Button("Regenerate")) { Seed = unchecked(Seed + 1); Generate(); }
-        if (!Indoors && island != null)
+        if (world != null)
         {
-            if (GUILayout.Button("Route " + (routeIndex + 1) + " / " + island.Routes.Count)) { routeIndex = (routeIndex + 1) % island.Routes.Count; DrawRoute(); }
+            GUI.enabled = Stage > 0;
+            if (GUILayout.Button("Back", GUILayout.Width(65))) ShowStage(Stage - 1);
+            GUI.enabled = Stage < LastStage;
+            if (GUILayout.Button("Next", GUILayout.Width(65))) ShowStage(Stage + 1);
+            GUI.enabled = true;
+            string title = Indoors ? InteriorTitle() : Stage < StageNames.Length ? StageNames[Stage] :
+                Stage == 6 ? "East coast ascent" : Stage == 7 ? "West coast ascent" : "Both routes   Gold: east   Red: west";
+            if (!Indoors && (Stage == 2 || Stage == 3)) title += "   " + fixedTiles + "/" + tiles.Length + " heights fixed   Gray = undecided";
+            GUILayout.Label("Step " + (Stage + 1) + " of " + (LastStage + 1) + "   " + title);
         }
-        GUILayout.Label((Indoors ? "Interior" : "Island") + "   Seed " + Seed);
-        GUILayout.FlexibleSpace(); GUILayout.EndHorizontal(); GUILayout.EndArea();
+        GUILayout.FlexibleSpace(); GUILayout.EndHorizontal();
+        GUILayout.Label("Seed " + Seed + (Indoors ? "    R: new interior    Tab: island" : "    R: new island    Tab: interior"));
+        if (Indoors && Stage > 0 && Stage <= RoomsStage)
+            GUILayout.Label("Sand: living    Brown: kitchen    Green: bedroom    Blue: bath    White: foyer");
+        GUILayout.EndArea();
+    }
+
+    string InteriorTitle()
+    {
+        if (Stage == 0) return "Floor plan grid";
+        if (Stage < RoomsStage) return "WFC room layout   Gray = undecided";
+        if (Stage == RoomsStage) return "Completed room layout";
+        if (Stage == RoomsStage + 1) return "Walls and door openings   Yellow = entrance";
+        if (Stage == LastStage) return "Walkability check   Yellow dots = reachable from entrance";
+        var kind = apartment.Items[Stage - RoomsStage - 2].Kind;
+        switch (kind)
+        {
+            case Apartment.Piece.CoffeeTable: return "Tea table   Two cells in front of sofa";
+            case Apartment.Piece.Television: return "TV   Facing sofa on opposite wall";
+            case Apartment.Piece.DiningTable: return "Dining table   Aisle in front of counter";
+            case Apartment.Piece.Wardrobe: return "Wardrobe   Clear aisle beside or beyond bed";
+            case Apartment.Piece.Toilet: return "Toilet   Spaced along the basin wall";
+            default: return "Place furniture   " + kind;
+        }
     }
 }

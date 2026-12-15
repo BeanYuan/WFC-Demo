@@ -10,97 +10,122 @@ public sealed class Island
     public Vector2Int[] Cells;
     public int[][] Neighbors;
     public int[] Height;
-    public int Entry, Peak;
+    public int Peak;
+    const float IslandRadius = 14.2f;
+    const float OriginalRadius = 6.6f;
+    public int[] Ridge, InitialWave, MiddleWave;
     public readonly List<List<int>> Routes = new List<List<int>>();
 
-    int[] Parents(int start, Func<int, int, bool> canStep)
+    public static Island Generate(int seed, bool showSteps = false)
     {
-        var parent = Enumerable.Repeat(-1, Cells.Length).ToArray();
+        var rng = new Random(seed);
+        var island = new Island();
+        var index = island.CreateGrid(rng, IslandRadius, 1.8f, 1.25f, 1.08f);
+        int relief = OriginalSummitHeight(seed) - 1;
+        int peakHeight = 1 + Mathf.RoundToInt(relief * IslandRadius / OriginalRadius);
+        var summit = new Vector2Int(rng.Next(-2, 3), rng.Next(-2, 3));
+        island.Peak = index[summit];
+        int bend = rng.Next(2) == 0 ? -1 : 1;
+        island.Routes.Add(island.CoastTrail(index, summit, 1, bend, peakHeight, rng));
+        island.Routes.Add(island.CoastTrail(index, summit, -1, -bend, peakHeight, rng));
+        var trail = new Dictionary<int, int>();
+        foreach (var route in island.Routes)
+        {
+            for (int i = 0; i < route.Count; i++)
+                trail[route[i]] = 1 + Math.Min(peakHeight - 1, i * (peakHeight - 1) / (route.Count - 2));
+        }
+        if (showSteps)
+        {
+            island.Ridge = new int[island.Cells.Length];
+            foreach (var tile in trail) island.Ridge[tile.Key] = tile.Value;
+        }
+        island.SetHeights(trail, rng, showSteps);
+        return island;
+    }
+
+    static int OriginalSummitHeight(int seed)
+    {
+        var rng = new Random(seed);
+        var footprint = new Island();
+        var index = footprint.CreateGrid(rng, OriginalRadius, 1f, .65f);
+        var forward = Directions[rng.Next(4)];
+        var side = new Vector2Int(-forward.y, forward.x);
+        var foot = side * rng.Next(-1, 2) - 3 * forward;
+        var distance = footprint.Distances(index[foot], p => p.x * forward.x + p.y * forward.y <= -3);
+        var shore = Enumerable.Range(0, distance.Length)
+            .Where(i => distance[i] >= 0 && footprint.Neighbors[i].Length < 4).ToArray();
+        int foothillSteps = distance[shore[rng.Next(shore.Length)]];
+        int summitRow = rng.Next(3, 5);
+        return foothillSteps + summitRow + 4;
+    }
+
+    int[] Distances(int start, Func<Vector2Int, bool> allowed)
+    {
+        var distance = Enumerable.Repeat(-1, Cells.Length).ToArray();
         var queue = new Queue<int>();
-        parent[start] = start;
+        distance[start] = 0;
         queue.Enqueue(start);
         while (queue.Count > 0)
         {
             int i = queue.Dequeue();
             foreach (int j in Neighbors[i])
             {
-                if (parent[j] >= 0 || !canStep(i, j)) continue;
-                parent[j] = i;
+                if (distance[j] >= 0 || !allowed(Cells[j])) continue;
+                distance[j] = distance[i] + 1;
                 queue.Enqueue(j);
             }
         }
-        return parent;
+        return distance;
     }
 
-    Dictionary<int, int> MakeTrail(Random rng, Dictionary<Vector2Int, int> index, int count)
+    List<int> CoastTrail(Dictionary<Vector2Int, int> index, Vector2Int summit, int side, int bend, int peakHeight, Random rng)
     {
-        var forward = Directions[rng.Next(4)];
-        var side = new Vector2Int(-forward.y, forward.x);
-        var offset = side * rng.Next(-1, 2);
-        int At(int x, int z) => index[offset + side * x + forward * z];
-
-        int foot = At(0, -3);
-        var parent = Parents(foot, (i, j) => Cells[j].x * forward.x + Cells[j].y * forward.y <= -3);
-        var shore = Enumerable.Range(0, Cells.Length).Where(i => parent[i] >= 0 && Neighbors[i].Length < 4).ToArray();
-        int landing = shore[rng.Next(shore.Length)];
-        var trail = new Dictionary<int, int>();
-        int height = 1;
-        for (int i = landing; ; i = parent[i])
+        int shoulder = index[summit + new Vector2Int(side, 0)];
+        int[] distance = null;
+        var coast = new List<int>();
+        for (int detour = 0; coast.Count == 0 && detour <= 12; detour += 2)
         {
-            trail[i] = height++;
-            if (i == foot) break;
-        }
-        int summitRow = rng.Next(3, 5);
-        for (int z = -2; z <= summitRow; z++) trail[At(0, z)] = height++;
-        for (int branch = 1; branch < count; branch++)
-        {
-            int direction = branch == 1 ? 1 : -1;
-            for (int x = 1; x <= 2; x++)
+            distance = Distances(shoulder, p =>
             {
-                trail[At(direction * x, -1)] = trail[At(0, -1)];
-                trail[At(direction * x, 1)] = trail[At(0, 1)];
+                int x = (p.x - summit.x) * side;
+                int y = (p.y - summit.y) * bend;
+                return x >= 1 && (detour == 0 || x != 4 || y <= -detour);
+            });
+            for (int i = 0; i < Cells.Length; i++)
+            {
+                int y = (Cells[i].y - summit.y) * bend;
+                if (distance[i] >= peakHeight - 1 && Cells[i].x * side >= 9 && y >= 3 && y <= 10 &&
+                    !index.ContainsKey(Cells[i] + new Vector2Int(side, 0))) coast.Add(i);
             }
-            trail[At(direction * 2, 0)] = trail[At(0, 0)];
         }
-        int crest = At(0, summitRow);
-        trail[At(-1, summitRow)] = trail[crest];
-        trail[At(1, summitRow)] = trail[crest];
-        foreach (int n in Neighbors[landing])
+        if (coast.Count == 0) throw new InvalidOperationException("No coast with enough climbing steps");
+        int cell = coast[rng.Next(coast.Count)];
+        var route = new List<int> { cell };
+        while (cell != shoulder)
         {
-            if (!trail.ContainsKey(n) && Neighbors[n].Length < 4 && Neighbors[n].Count(trail.ContainsKey) == 1)
-                trail[n] = 1;
+            var next = Neighbors[cell].Where(j => distance[j] == distance[cell] - 1).ToArray();
+            cell = next[rng.Next(next.Length)];
+            route.Add(cell);
         }
-        return trail;
+        route.Add(Peak);
+        return route;
     }
 
-    public static Island Generate(int seed)
-    {
-        var rng = new Random(seed);
-        var island = new Island();
-        int routeCount = 1 + (int)((uint)seed % 3);
-
-        var index = island.CreateGrid(rng);
-        var trail = island.MakeTrail(rng, index, routeCount);
-        island.SetHeights(trail, rng);
-        island.PickEndpoints(rng);
-        island.FindRoutes(island.Entry, new List<int>());
-
-        if (island.Routes.Count != routeCount) throw new InvalidOperationException("Unexpected trail count");
-        return island;
-    }
-
-    Dictionary<Vector2Int, int> CreateGrid(Random rng)
+    Dictionary<Vector2Int, int> CreateGrid(Random rng, float baseRadius, float firstWave, float secondWave, float width = 1f)
     {
         var land = new List<Vector2Int>();
         var index = new Dictionary<Vector2Int, int>();
         float phase = (float)rng.NextDouble() * 6.28f;
-        for (int z = -9; z <= 9; z++)
+        int extent = Mathf.CeilToInt(baseRadius + firstWave + secondWave);
+        int xExtent = Mathf.CeilToInt(extent * width);
+        for (int z = -extent; z <= extent; z++)
         {
-            for (int x = -9; x <= 9; x++)
+            for (int x = -xExtent; x <= xExtent; x++)
             {
-                float angle = Mathf.Atan2(z, x);
-                float radius = 6.6f + Mathf.Sin(3 * angle + phase) + .65f * Mathf.Cos(5 * angle - phase);
-                if (x * x + z * z > radius * radius) continue;
+                float scaledX = x / width;
+                float angle = Mathf.Atan2(z, scaledX);
+                float radius = baseRadius + firstWave * Mathf.Sin(3 * angle + phase) + secondWave * Mathf.Cos(5 * angle - phase);
+                if (scaledX * scaledX + z * z > radius * radius) continue;
                 var position = new Vector2Int(x, z);
                 index[position] = land.Count;
                 land.Add(position);
@@ -118,10 +143,9 @@ public sealed class Island
         return index;
     }
 
-    void SetHeights(Dictionary<int, int> trail, Random rng)
+    void SetHeights(Dictionary<int, int> trail, Random rng, bool showSteps)
     {
         int peak = trail.Values.Max();
-        int crest = trail.First(tile => tile.Value == peak).Key;
         var preferred = new int[Cells.Length];
         var options = new List<int>[Cells.Length];
         for (int i = 0; i < Cells.Length; i++)
@@ -138,7 +162,8 @@ public sealed class Island
                     heights.RemoveAll(h => Math.Abs(h - trailHeight) < 2);
 
             bool coast = Neighbors[i].Length < 4;
-            float target = coast ? 1 : peak - 1 - Vector2Int.Distance(Cells[i], Cells[crest]) * 1.22f;
+            float radius = Vector2Int.Distance(Cells[i], Cells[Peak]);
+            float target = coast ? 1 : peak - 1 - radius * (peak - 2) / IslandRadius;
             int nearest = heights.OrderBy(h => Math.Abs(h - target)).First();
             preferred[i] = nearest;
             heights.RemoveAll(h => Math.Abs(h - nearest) > (coast ? 0 : 1));
@@ -149,36 +174,17 @@ public sealed class Island
             int maxStep = Math.Max(2, Math.Abs(preferred[i] - preferred[j]));
             return Math.Abs(a - b) <= maxStep;
         }
-        Height = Wave.Solve(options, Neighbors, rng, FitsSlope);
-    }
-
-    bool CanWalk(int from, int to) => Math.Abs(Height[from] - Height[to]) <= 1;
-
-    void PickEndpoints(Random rng)
-    {
-        int highest = Height.Max();
-        int lowest = Height.Min();
-        var summits = new List<int>();
-        for (int i = 0; i < Cells.Length; i++)
-            if (Height[i] == highest) summits.Add(i);
-        Peak = summits[rng.Next(summits.Count)];
-
-        var reachable = Parents(Peak, CanWalk);
-        var coast = new List<int>();
-        for (int i = 0; i < Cells.Length; i++)
-            if (reachable[i] >= 0 && Height[i] == lowest && Neighbors[i].Length < 4) coast.Add(i);
-        Entry = coast[rng.Next(coast.Count)];
-    }
-
-    void FindRoutes(int cell, List<int> path)
-    {
-        path.Add(cell);
-        if (cell == Peak) Routes.Add(new List<int>(path));
-        else
+        if (!showSteps)
         {
-            foreach (int next in Neighbors[cell])
-                if (!path.Contains(next) && CanWalk(cell, next)) FindRoutes(next, path);
+            Height = Wave.Solve(options, Neighbors, rng, FitsSlope);
+            return;
         }
-        path.RemoveAt(path.Count - 1);
+
+        var frames = new List<int[]>();
+        Height = Wave.Solve(options, Neighbors, rng, FitsSlope, record: wave =>
+            frames.Add(wave.Select(values => values.Count == 1 ? values[0] : 0).ToArray()));
+        frames.Reverse();
+        InitialWave = frames[0];
+        MiddleWave = frames[frames.Count / 2];
     }
 }

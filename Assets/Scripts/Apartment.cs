@@ -7,17 +7,19 @@ using Random = System.Random;
 public sealed class Apartment
 {
     public enum Use { Living, Kitchen, Bedroom, Bath, Foyer, Outside }
-    public enum Piece { Sofa, CoffeeTable, Counter, DiningTable, Bed, Wardrobe, Basin, Toilet }
+    public enum Piece { Sofa, CoffeeTable, Counter, DiningTable, Bed, Wardrobe, Basin, Toilet, Television }
     public class Room { public Use Use; public RectInt Bounds; }
     public class Item { public Piece Kind; public RectInt Bounds; public Vector2Int Front, Facing; }
 
     public readonly List<Room> Rooms = new List<Room>();
     public readonly List<Item> Items = new List<Item>();
+    public readonly List<Room[]> LayoutSteps = new List<Room[]>();
+    public readonly HashSet<Vector2Int> Reachable = new HashSet<Vector2Int>();
     public readonly Dictionary<Vector2Int, Use> Floor = new Dictionary<Vector2Int, Use>();
     public readonly HashSet<(Vector2Int, Vector2Int)> Doors = new HashSet<(Vector2Int, Vector2Int)>();
     public Vector2Int Entry, OutsideEntry;
 
-    public static Apartment Generate(int seed)
+    public static Apartment Generate(int seed, bool showSteps = false)
     {
         var rng = new Random(seed);
         var types = new List<Use> { Use.Living, Use.Kitchen, Use.Bedroom, Use.Bath };
@@ -44,7 +46,22 @@ public sealed class Apartment
             result = plan;
             return true;
         }
-        Wave.Solve(options, neighbors, rng, (i, a, j, b) => RoomsFit(a, b), AcceptLayout);
+        void Record(List<Room>[] wave)
+        {
+            var fixedRooms = wave.Select(cell => cell.Count == 1 ? cell[0] : null).ToArray();
+            int fixedCount = fixedRooms.Count(room => room != null);
+            if (fixedCount > 0 && fixedCount < 9 &&
+                (result.LayoutSteps.Count == 0 || result.LayoutSteps.Last().Count(room => room != null) != fixedCount))
+                result.LayoutSteps.Add(fixedRooms);
+        }
+        Action<List<Room>[]> record = null;
+        if (showSteps) record = Record;
+        Wave.Solve(options, neighbors, rng, (i, a, j, b) => RoomsFit(a, b), AcceptLayout, record);
+        if (showSteps && result != null)
+        {
+            result.LayoutSteps.Reverse();
+            result.IsWalkable(result.Reachable);
+        }
         return result ?? throw new InvalidOperationException("No usable apartment");
     }
 
@@ -116,10 +133,10 @@ public sealed class Apartment
         return Join(Use.Bath, Use.Living, Use.Foyer);
     }
 
-    static readonly Piece[][] Sets ={ new[]{Piece.Sofa,Piece.CoffeeTable},new[]{Piece.Counter,Piece.DiningTable},
+    static readonly Piece[][] Sets ={ new[]{Piece.Sofa,Piece.CoffeeTable,Piece.Television},new[]{Piece.Counter,Piece.DiningTable},
         new[]{Piece.Bed,Piece.Wardrobe},new[]{Piece.Basin,Piece.Toilet} };
     static readonly Vector2Int[] Sizes ={new Vector2Int(3,1),new Vector2Int(1,1),new Vector2Int(3,1),
-        new Vector2Int(2,1),new Vector2Int(2,3),new Vector2Int(2,1),Vector2Int.one,Vector2Int.one};
+        new Vector2Int(2,1),new Vector2Int(2,3),new Vector2Int(2,1),Vector2Int.one,Vector2Int.one,new Vector2Int(3,1)};
 
     bool PlaceFurniture(Random rng)
     {
@@ -127,28 +144,65 @@ public sealed class Apartment
         foreach (var room in Rooms)
         {
             if (room.Use == Use.Foyer) continue;
-            foreach (var kind in Sets[(int)room.Use])
-                if (!PlaceItem(room, kind, reserved, rng)) return false;
+            var pieces = Sets[(int)room.Use];
+            var candidates = new List<Item>[pieces.Length];
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                var choices = new List<Item>();
+                foreach (var cell in room.Bounds.allPositionsWithin)
+                    foreach (var direction in Island.Directions)
+                    {
+                        var item = MakeItem(pieces[i], cell, direction);
+                        if (FitsRoom(room, item, reserved)) choices.Add(item);
+                    }
+                candidates[i] = choices.OrderBy(item => rng.Next()).ToList();
+            }
+
+            int first = Items.Count;
+            bool Place(int slot)
+            {
+                if (slot == pieces.Length) return true;
+                foreach (var item in candidates[slot])
+                {
+                    if (slot > 0 && !PairsWith(Items[first], item)) continue;
+                    if (Items.Any(other => other.Bounds.Overlaps(item.Bounds) ||
+                        other.Bounds.Contains(item.Front) || item.Bounds.Contains(other.Front))) continue;
+                    Items.Add(item);
+                    if (IsWalkable() && Place(slot + 1)) return true;
+                    Items.RemoveAt(Items.Count - 1);
+                }
+                return false;
+            }
+            if (!Place(0)) return false;
         }
         return true;
     }
 
-    bool PlaceItem(Room room, Piece kind, HashSet<Vector2Int> doorCells, Random rng)
+    static bool PairsWith(Item anchor, Item item)
     {
-        var positions = new List<Vector2Int>();
-        foreach (var p in room.Bounds.allPositionsWithin) positions.Add(p);
-        foreach (var position in positions.OrderBy(p => rng.Next()))
+        var facing = anchor.Facing;
+        var offset = (item.Front - item.Facing) - (anchor.Front - facing);
+        int forward = offset.x * facing.x + offset.y * facing.y;
+        int across = Math.Abs(offset.x * facing.y - offset.y * facing.x);
+        switch (item.Kind)
         {
-            foreach (var direction in Island.Directions.OrderBy(d => rng.Next()))
-            {
-                var item = MakeItem(kind, position, direction);
-                if (!FitsRoom(room, item, doorCells)) continue;
-                Items.Add(item);
-                if (IsWalkable()) return true;
-                Items.RemoveAt(Items.Count - 1);
-            }
+            case Piece.CoffeeTable:
+                return across == 0 && forward == 2 && item.Facing == facing;
+            case Piece.Television:
+                return across == 0 && forward >= 4 && item.Facing == -facing;
+            case Piece.DiningTable:
+                return across <= 1 && forward == 2 && item.Facing == facing;
+            case Piece.Wardrobe:
+                var bed = anchor.Bounds;
+                var cabinet = item.Bounds;
+                bool aisle = cabinet.xMin > bed.xMax || bed.xMin > cabinet.xMax ||
+                    cabinet.yMin > bed.yMax || bed.yMin > cabinet.yMax;
+                return aisle && item.Facing != facing && forward >= -1;
+            case Piece.Toilet:
+                return item.Facing == facing && forward == 0 && across == 2;
+            default:
+                return false;
         }
-        return false;
     }
 
     static Item MakeItem(Piece kind, Vector2Int position, Vector2Int direction)
@@ -167,23 +221,20 @@ public sealed class Apartment
         var bounds = item.Bounds;
         if (!room.Bounds.Contains(bounds.max - Vector2Int.one) || !room.Bounds.Contains(item.Front)) return false;
         if (doorCells.Any(bounds.Contains)) return false;
-        foreach (var other in Items)
-        {
-            if (other.Bounds.Overlaps(bounds)) return false;
-            if (other.Bounds.Contains(item.Front) || bounds.Contains(other.Front)) return false;
-        }
         if (item.Kind == Piece.CoffeeTable || item.Kind == Piece.DiningTable) return true;
         int depth = item.Facing.x == 0 ? bounds.height : bounds.width;
         var behind = item.Front - item.Facing * (depth + 1);
         return !room.Bounds.Contains(behind);
     }
 
-    public bool IsWalkable()
+    public bool IsWalkable(HashSet<Vector2Int> seen = null)
     {
         var blocked = new HashSet<Vector2Int>();
         foreach (var item in Items) foreach (var p in item.Bounds.allPositionsWithin) blocked.Add(p);
         if (blocked.Contains(Entry)) return false;
-        var seen = new HashSet<Vector2Int> { Entry };
+        if (seen == null) seen = new HashSet<Vector2Int>();
+        seen.Clear();
+        seen.Add(Entry);
         var queue = new Queue<Vector2Int>(); queue.Enqueue(Entry);
         while (queue.Count > 0)
         {

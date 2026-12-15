@@ -55,29 +55,66 @@ public static class BuildWfcDemo
             var ends = new System.Collections.Generic.HashSet<Vector2Int>();
             foreach (int seed in Enumerable.Range(0, 512).Concat(new[]{int.MinValue, -1, int.MaxValue}))
             {
-                var island = Island.Generate(seed);
-                bool valid = island.Routes.Count == 1 + (int)((uint)seed % 3)
-                    && island.Height[island.Entry] == island.Height.Min() && island.Neighbors[island.Entry].Length < 4
-                    && island.Height[island.Peak] == island.Height.Max() && island.Height.Count(h => h == island.Height.Max()) >= 2;
+                var island = Island.Generate(seed, true);
+                bool valid = island.Routes.Count == 2 && island.Cells.Length > 600 &&
+                    island.Height[island.Peak] == island.Height.Max() &&
+                    island.Routes[0].Intersect(island.Routes[1]).SequenceEqual(new[]{island.Peak});
+                if (seed == 17) valid &= island.Height[island.Peak] == 25;
+                if (seed == 19) valid &= island.Height[island.Peak] == 27;
+                for (int i = 0; i < island.Height.Length; i++)
+                {
+                    valid &= island.Ridge[i] == 0 || island.Ridge[i] == island.InitialWave[i];
+                    valid &= island.InitialWave[i] == 0 || island.InitialWave[i] == island.MiddleWave[i];
+                    valid &= island.MiddleWave[i] == 0 || island.MiddleWave[i] == island.Height[i];
+                }
                 foreach (var route in island.Routes)
                 {
-                    valid &= route.First() == island.Entry && route.Last() == island.Peak;
-                    for (int k = 1; k < route.Count; k++)
-                        valid &= island.Neighbors[route[k-1]].Contains(route[k]) && Math.Abs(island.Height[route[k-1]] - island.Height[route[k]]) <= 1;
+                    int entry = route.First();
+                    int sign = route == island.Routes[0] ? 1 : -1;
+                    valid &= island.Cells[entry].x * sign >= 9 && island.Neighbors[entry].Length < 4 &&
+                        island.Height[entry] == island.Height.Min() && route.Last() == island.Peak;
+                    for (int k = 0; k < route.Count - 1; k++)
+                    {
+                        int i = route[k], next = route[k + 1];
+                        valid &= (island.Cells[i].x - island.Cells[island.Peak].x) * sign > 0 &&
+                            island.Neighbors[i].Contains(next) && island.Height[next] - island.Height[i] <= 1 &&
+                            island.Height[next] >= island.Height[i] &&
+                            island.Neighbors[i].Count(j => Math.Abs(island.Height[j] - island.Height[i]) <= 1) == (k == 0 ? 1 : 2);
+                    }
+                    starts.Add(island.Cells[entry]);
                 }
                 if (!valid) throw new Exception("Endpoint or route test failed: " + seed);
-                starts.Add(island.Cells[island.Entry]);
                 ends.Add(island.Cells[island.Peak]);
             }
             if (starts.Count < 20 || ends.Count < 12) throw new Exception("Endpoints do not vary enough");
             Debug.Log("Endpoint check: 515 seeds, " + starts.Count + " entry coordinates, " + ends.Count + " summit coordinates");
             for (int i = 0; i < 100; i++)
             {
-                var apt = Apartment.Generate(i);
-                if (apt.Items.Count != 8 || !apt.IsWalkable()) throw new Exception("Room test failed: " + i);
+                var apt = Apartment.Generate(i, true);
+                int fixedRooms = 0;
+                foreach (var frame in apt.LayoutSteps)
+                {
+                    int count = frame.Count(room => room != null);
+                    if (count <= fixedRooms || count >= 9) throw new Exception("Invalid WFC step: " + i);
+                    fixedRooms = count;
+                    for (int cell = 0; cell < 9; cell++)
+                    {
+                        if (frame[cell] == null) continue;
+                        var p = new Vector2Int(cell % 3, cell / 3) * 4;
+                        var use = apt.Floor.TryGetValue(p, out var roomUse) ? roomUse : Apartment.Use.Outside;
+                        if (use != frame[cell].Use) throw new Exception("Layout step changed: " + i);
+                    }
+                }
+                if (apt.Reachable.Count + apt.Items.Sum(item => item.Bounds.width * item.Bounds.height) != apt.Floor.Count ||
+                    !apt.Items.All(item => apt.Reachable.Contains(item.Front))) throw new Exception("Reachability overlay failed: " + i);
+                CheckFurniture(apt, i);
+                if (apt.Items.Count != 9 || !apt.IsWalkable()) throw new Exception("Room test failed: " + i);
             }
-            demo.Generate(); Picture(demo.View, "island.png");
-            demo.Indoors = true; demo.Generate(); Picture(demo.View, "interior.png");
+            demo.Generate();
+            CheckStages(demo);
+            demo.ShowStage(demo.LastStage); Picture(demo.View, "island.png");
+            demo.Indoors = true; demo.Generate(); CheckStages(demo);
+            demo.ShowStage(demo.LastStage - 1); Picture(demo.View, "interior.png");
             EditorSceneManager.OpenScene(scenePath);
             string exe = Path.Combine(Output, "Windows", "WFC Demo.exe");
             Directory.CreateDirectory(Path.GetDirectoryName(exe));
@@ -92,6 +129,58 @@ public static class BuildWfcDemo
             EditorApplication.Exit(0);
         }
         catch (Exception e) { Debug.LogException(e); EditorApplication.Exit(1); }
+    }
+
+    static void CheckFurniture(Apartment apt, int seed)
+    {
+        Apartment.Item Get(Apartment.Piece kind) => apt.Items.Single(i => i.Kind == kind);
+        Vector2Int Face(Apartment.Item item) => item.Front - item.Facing;
+        var sofa = Get(Apartment.Piece.Sofa);
+        var tv = Get(Apartment.Piece.Television);
+        var table = Get(Apartment.Piece.CoffeeTable);
+        var tvOffset = Face(tv) - Face(sofa);
+        int distance = Math.Abs(tvOffset.x) + Math.Abs(tvOffset.y);
+        var living = apt.Rooms.Single(r => r.Use == Apartment.Use.Living).Bounds;
+        if (Face(table) != Face(sofa) + 2 * sofa.Facing || tv.Facing != -sofa.Facing ||
+            distance < 4 || tvOffset != sofa.Facing * distance || living.Contains(Face(tv) - tv.Facing))
+            throw new Exception("Living room grouping failed: " + seed);
+        var counter = Get(Apartment.Piece.Counter);
+        var dining = Get(Apartment.Piece.DiningTable);
+        var delta = Face(dining) - Face(counter) - counter.Facing * 2;
+        var basin = Get(Apartment.Piece.Basin);
+        var toilet = Get(Apartment.Piece.Toilet);
+        var bathroomOffset = Face(toilet) - Face(basin);
+        var bed = Get(Apartment.Piece.Bed);
+        var wardrobe = Get(Apartment.Piece.Wardrobe);
+        var gap = Math.Max(Math.Max(bed.Bounds.xMin - wardrobe.Bounds.xMax, wardrobe.Bounds.xMin - bed.Bounds.xMax),
+            Math.Max(bed.Bounds.yMin - wardrobe.Bounds.yMax, wardrobe.Bounds.yMin - bed.Bounds.yMax));
+        if (dining.Facing != counter.Facing || delta.sqrMagnitude > 1 || delta.x * counter.Facing.x + delta.y * counter.Facing.y != 0 ||
+            basin.Facing != toilet.Facing || bathroomOffset.sqrMagnitude != 4 ||
+            bathroomOffset.x * basin.Facing.x + bathroomOffset.y * basin.Facing.y != 0 || gap < 1 ||
+            bed.Facing == wardrobe.Facing || apt.Items.Any(item => apt.Doors.Any(door => item.Bounds.Contains(door.Item1))))
+            throw new Exception("Room furnishing rule failed: " + seed);
+    }
+
+    static void CheckStages(WfcDemo demo)
+    {
+        var stages = new string[demo.LastStage + 1];
+        for (int i = 0; i < stages.Length; i++)
+        {
+            demo.ShowStage(i);
+            stages[i] = SceneState(demo);
+            if (i > 0 && stages[i] == stages[i - 1]) throw new Exception("Identical stages: " + i);
+        }
+        for (int i = demo.LastStage; i >= 0; i--)
+        {
+            demo.ShowStage(i);
+            if (demo.Stage != i || SceneState(demo) != stages[i]) throw new Exception("Back failed: " + i);
+        }
+    }
+
+    static string SceneState(WfcDemo demo)
+    {
+        return string.Join("|", demo.GetComponentsInChildren<Renderer>().Select(r =>
+            r.transform.position + "/" + r.transform.localScale + "/" + r.transform.rotation + "/" + r.sharedMaterial.name));
     }
 
     static void Picture(Camera camera, string name)
