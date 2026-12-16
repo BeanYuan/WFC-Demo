@@ -24,7 +24,11 @@ public class WfcDemo : MonoBehaviour
 
     void Start()
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        Application.targetFrameRate = 30;
+#else
         if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-interior") >= 0) Indoors = true;
+#endif
         Generate();
     }
 
@@ -49,6 +53,9 @@ public class WfcDemo : MonoBehaviour
 
     void ResetWorld()
     {
+        if (terraces != null && Application.isPlaying)
+            foreach (var part in terraces.GetComponentsInChildren<MeshFilter>(true))
+                Destroy(part.sharedMesh);
         Remove(world);
         world = new GameObject("Demo").transform;
         world.SetParent(transform);
@@ -355,14 +362,32 @@ public class WfcDemo : MonoBehaviour
         if (Input.GetMouseButton(1)) angle += Input.GetAxis("Mouse X") * 3;
         zoom = Mathf.Clamp(zoom - Input.mouseScrollDelta.y * .07f, .55f, 1.5f);
         if (world != null) CameraPosition();
-        if (Input.GetKeyDown(KeyCode.R)) { Seed = unchecked(Seed + 1); Generate(); }
-        if (Input.GetKeyDown(KeyCode.Tab)) { Indoors = !Indoors; zoom = 1; Generate(); }
+        if (Input.GetKeyDown(KeyCode.R)) NewSeed();
+        if (Input.GetKeyDown(KeyCode.Tab)) SwitchMode();
+#if !UNITY_WEBGL
         if (Input.GetKeyDown(KeyCode.Escape)) Application.Quit();
+#endif
+    }
+
+    void NewSeed()
+    {
+        Seed = unchecked(Seed + 1);
+        Generate();
+    }
+
+    void SwitchMode()
+    {
+        Indoors = !Indoors;
+        zoom = 1;
+        Generate();
     }
 
     void OnGUI()
     {
         float scale = Mathf.Clamp(Screen.width / 1150f, .65f, 1.35f);
+#if UNITY_WEBGL
+        scale = Mathf.Min(Screen.width / 890f, 2f);
+#endif
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
         GUILayout.BeginArea(new Rect(10, 10, 850, 85));
         GUILayout.BeginHorizontal();
@@ -379,7 +404,16 @@ public class WfcDemo : MonoBehaviour
             GUILayout.Label("Step " + (Stage + 1) + " of " + (LastStage + 1) + "   " + title);
         }
         GUILayout.FlexibleSpace(); GUILayout.EndHorizontal();
+#if UNITY_WEBGL
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button(Indoors ? "Island" : "Interior", GUILayout.Width(65))) SwitchMode();
+        if (GUILayout.Button("New seed", GUILayout.Width(75))) NewSeed();
+        GUILayout.Label("Seed " + Seed);
+        GUILayout.FlexibleSpace();
+        GUILayout.EndHorizontal();
+#else
         GUILayout.Label("Seed " + Seed + (Indoors ? "    R: new interior    Tab: island" : "    R: new island    Tab: interior"));
+#endif
         if (Indoors && Stage > 0 && Stage <= RoomsStage)
             GUILayout.Label("Sand: living    Brown: kitchen    Green: bedroom    Blue: bath    White: foyer");
         GUILayout.EndArea();
