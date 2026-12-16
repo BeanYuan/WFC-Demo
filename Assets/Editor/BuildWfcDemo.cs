@@ -16,7 +16,6 @@ public static class BuildWfcDemo
         try
         {
             Directory.CreateDirectory(Output);
-            Directory.CreateDirectory("Assets/Materials");
             AssetDatabase.Refresh();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var demo = new GameObject("WFC Demo").AddComponent<WfcDemo>();
@@ -31,17 +30,6 @@ public static class BuildWfcDemo
             RenderSettings.skybox = null;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(.52f, .52f, .52f);
-            string[] colors = { "#89B478", "#D8C28F", "#A6A6A6", "#455149", "#7CAAC4", "#E8E5DB", "#A48062", "#F7CE55", "#C75645" };
-            demo.Colors = new Material[colors.Length];
-            for (int i = 0; i < colors.Length; i++)
-            {
-                string path = "Assets/Materials/" + (Paint)i + ".mat";
-                var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-                if (mat == null) { mat = new Material(Shader.Find("Standard")); AssetDatabase.CreateAsset(mat, path); }
-                ColorUtility.TryParseHtmlString(colors[i], out Color color);
-                mat.color = color; mat.SetFloat("_Glossiness", 0); mat.SetFloat("_Metallic", 0);
-                EditorUtility.SetDirty(mat); demo.Colors[i] = mat;
-            }
             string scenePath = "Assets/Demo.unity";
             EditorSceneManager.SaveScene(scene, scenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(scenePath, true) };
@@ -180,7 +168,8 @@ public static class BuildWfcDemo
     static string SceneState(WfcDemo demo)
     {
         return string.Join("|", demo.GetComponentsInChildren<Renderer>().Select(r =>
-            r.transform.position + "/" + r.transform.localScale + "/" + r.transform.rotation + "/" + r.sharedMaterial.name));
+            r.transform.position + "/" + r.transform.localScale + "/" + r.transform.rotation + "/" + r.sharedMaterial.name + "/" +
+            (r.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null ? filter.sharedMesh.name : "")));
     }
 
     static void Picture(Camera camera, string name)
