@@ -4,6 +4,8 @@ using System.Linq;
 using UnityEngine;
 using Random = System.Random;
 
+// Apartment: WFC room layout on a 3x3 grid, then doors, then furniture.
+// A WFC state is a whole room (use + rectangle). If doors or furniture fail, WFC backtracks.
 public sealed class Apartment
 {
     public enum Use { Living, Kitchen, Bedroom, Bath, Foyer, Outside }
@@ -71,6 +73,7 @@ public sealed class Apartment
         return a.Use != b.Use && !a.Bounds.Overlaps(b.Bounds);
     }
 
+    // All rectangles up to 4 cells. Bath, foyer and outside are 1 cell; living is 2+.
     static List<Room> RoomOptions(List<Use> types)
     {
         var result = new List<Room>();
@@ -94,6 +97,7 @@ public sealed class Apartment
         return result;
     }
 
+    // One layout cell = 4x4 floor cells.
     void CreateFloor(List<Room> shapes)
     {
         foreach (var shape in shapes)
@@ -105,6 +109,7 @@ public sealed class Apartment
         }
     }
 
+    // Doors are stored both ways as (cell, cell across the wall).
     bool OpenDoors(Random rng)
     {
         var entryRoom = Rooms.Any(r => r.Use == Use.Foyer) ? Use.Foyer : Use.Living;
@@ -133,11 +138,14 @@ public sealed class Apartment
         return Join(Use.Bath, Use.Living, Use.Foyer);
     }
 
+    // Indexed by Use, first piece is the anchor. Keep the enum order.
     static readonly Piece[][] Sets ={ new[]{Piece.Sofa,Piece.CoffeeTable,Piece.Television},new[]{Piece.Counter,Piece.DiningTable},
         new[]{Piece.Bed,Piece.Wardrobe},new[]{Piece.Basin,Piece.Toilet} };
+    // Indexed by Piece.
     static readonly Vector2Int[] Sizes ={new Vector2Int(3,1),new Vector2Int(1,1),new Vector2Int(3,1),
         new Vector2Int(2,1),new Vector2Int(2,3),new Vector2Int(2,1),Vector2Int.one,Vector2Int.one,new Vector2Int(3,1)};
 
+    // Backtracking over every legal spot per piece; the floor must stay walkable.
     bool PlaceFurniture(Random rng)
     {
         var reserved = new HashSet<Vector2Int>(Doors.Select(e => e.Item1));
@@ -178,6 +186,8 @@ public sealed class Apartment
         return true;
     }
 
+    // Coffee table 2 in front of sofa, TV 4+ in front facing back, dining table 2 in front of counter,
+    // wardrobe with an aisle from the bed, toilet 2 beside the basin.
     static bool PairsWith(Item anchor, Item item)
     {
         var facing = anchor.Facing;
@@ -205,6 +215,7 @@ public sealed class Apartment
         }
     }
 
+    // Front = the cell in front, must stay free.
     static Item MakeItem(Piece kind, Vector2Int position, Vector2Int direction)
     {
         var size = Sizes[(int)kind];
@@ -216,6 +227,7 @@ public sealed class Apartment
         return new Item { Kind = kind, Bounds = bounds, Front = front, Facing = direction };
     }
 
+    // Inside the room, off doors, back to a wall (except tables).
     bool FitsRoom(Room room, Item item, HashSet<Vector2Int> doorCells)
     {
         var bounds = item.Bounds;
@@ -227,6 +239,7 @@ public sealed class Apartment
         return !room.Bounds.Contains(behind);
     }
 
+    // Flood fill from the entrance: all free cells and fronts reachable.
     public bool IsWalkable(HashSet<Vector2Int> seen = null)
     {
         var blocked = new HashSet<Vector2Int>();

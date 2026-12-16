@@ -74,7 +74,7 @@ public static class Look
         Vector2 min = Vector2.positiveInfinity, max = Vector2.negativeInfinity;
         for (int i = 0; i < island.Cells.Length; i++)
         {
-            var p = new Vector2(island.Cells[i].x * 2.2f, island.Cells[i].y * 1.65f);
+            var p = new Vector2(island.Cells[i].x * Island.TileWidth, island.Cells[i].y * Island.TileDepth);
             min = Vector2.Min(min, p - Vector2.one * reach); max = Vector2.Max(max, p + Vector2.one * reach);
             if (island.Neighbors[i].Length < 4) coast.Add(p);
         }
@@ -87,7 +87,9 @@ public static class Look
                 float best = reach * reach;
                 foreach (var c in coast)
                 {
-                    float dx = Mathf.Max(Mathf.Abs(p.x - c.x) - 1.1f, 0), dy = Mathf.Max(Mathf.Abs(p.y - c.y) - .825f, 0);
+                    // Distance to the tile edge.
+                    float dx = Mathf.Max(Mathf.Abs(p.x - c.x) - Island.TileWidth / 2, 0);
+                    float dy = Mathf.Max(Mathf.Abs(p.y - c.y) - Island.TileDepth / 2, 0);
                     best = Mathf.Min(best, dx * dx + dy * dy);
                 }
                 field[y * w + x] = Mathf.Sqrt(best) / reach;

@@ -2,11 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+// Generic WFC used by both generators. Backtracks on contradiction instead of restarting.
 public static class Wave
 {
+    // fits: may these two states be neighbours. accept: global check on a result, false backtracks.
+    // record: gets the wave at each search level (deepest first), for the step-by-step view.
+    // Returns null if there is no solution.
     public static T[] Solve<T>(List<T>[] initial, int[][] neighbors, Random random,
         Func<int, T, int, T, bool> fits, Func<T[], bool> accept = null, Action<List<T>[]> record = null)
     {
+        // Lists are replaced, never edited, so the shallow copies in Search are safe.
         bool Propagate(List<T>[] options, Queue<int> changed)
         {
             while (changed.Count > 0)
@@ -32,6 +37,7 @@ public static class Wave
         T[] Search(List<T>[] options, Queue<int> changed)
         {
             if (!Propagate(options, changed)) return null;
+            // Fewest options first; ties go to the lowest index.
             int cell = -1;
             int fewest = int.MaxValue;
             for (int i = 0; i < options.Length; i++)

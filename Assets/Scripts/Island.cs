@@ -4,8 +4,12 @@ using System.Linq;
 using UnityEngine;
 using Random = System.Random;
 
+// Island: fix two coast-to-summit trails, then WFC fills the other heights.
+// Cells beside a trail differ from it by 2+, so the trails are the only walkable way up.
 public sealed class Island
 {
+    // World size of one grid cell.
+    public const float TileWidth = 2.2f, TileDepth = 1.65f;
     public static readonly Vector2Int[] Directions = { Vector2Int.right, Vector2Int.up, Vector2Int.left, Vector2Int.down };
     public Vector2Int[] Cells;
     public int[][] Neighbors;
@@ -13,6 +17,7 @@ public sealed class Island
     public int Peak;
     const float IslandRadius = 14.2f;
     const float OriginalRadius = 6.6f;
+    // Step-by-step snapshots, 0 = undecided.
     public int[] Ridge, InitialWave, MiddleWave;
     public readonly List<List<int>> Routes = new List<List<int>>();
 
@@ -43,6 +48,7 @@ public sealed class Island
         return island;
     }
 
+    // Summit height from a smaller footprint, later scaled to the real radius.
     static int OriginalSummitHeight(int seed)
     {
         var rng = new Random(seed);
@@ -59,6 +65,7 @@ public sealed class Island
         return foothillSteps + summitRow + 4;
     }
 
+    // BFS step counts, -1 = unreachable.
     int[] Distances(int start, Func<Vector2Int, bool> allowed)
     {
         var distance = Enumerable.Repeat(-1, Cells.Length).ToArray();
@@ -78,6 +85,8 @@ public sealed class Island
         return distance;
     }
 
+    // Shortest path from a coast cell (side: +1 east, -1 west) to the summit, long enough to rise 1 per step.
+    // If no coast cell is far enough, a wall at x = 4 forces a detour.
     List<int> CoastTrail(Dictionary<Vector2Int, int> index, Vector2Int summit, int side, int bend, int peakHeight, Random rng)
     {
         int shoulder = index[summit + new Vector2Int(side, 0)];
@@ -111,6 +120,7 @@ public sealed class Island
         return route;
     }
 
+    // Cells inside a wobbly circle. Returns position -> cell index.
     Dictionary<Vector2Int, int> CreateGrid(Random rng, float baseRadius, float firstWave, float secondWave, float width = 1f)
     {
         var land = new List<Vector2Int>();
@@ -143,6 +153,7 @@ public sealed class Island
         return index;
     }
 
+    // Each cell may only take heights near a cone-shaped target, so the shape stays predictable.
     void SetHeights(Dictionary<int, int> trail, Random rng, bool showSteps)
     {
         int peak = trail.Values.Max();
@@ -169,6 +180,7 @@ public sealed class Island
             heights.RemoveAll(h => Math.Abs(h - nearest) > (coast ? 0 : 1));
             options[i] = heights;
         }
+        // Max step 2, or more where the targets differ more
         bool FitsSlope(int i, int a, int j, int b)
         {
             int maxStep = Math.Max(2, Math.Abs(preferred[i] - preferred[j]));
@@ -176,13 +188,15 @@ public sealed class Island
         }
         if (!showSteps)
         {
-            Height = Wave.Solve(options, Neighbors, rng, FitsSlope);
+            Height = Wave.Solve(options, Neighbors, rng, FitsSlope) ?? throw new InvalidOperationException("No terrain");
             return;
         }
 
+        // Frames arrive deepest first.
         var frames = new List<int[]>();
         Height = Wave.Solve(options, Neighbors, rng, FitsSlope, record: wave =>
-            frames.Add(wave.Select(values => values.Count == 1 ? values[0] : 0).ToArray()));
+            frames.Add(wave.Select(values => values.Count == 1 ? values[0] : 0).ToArray()))
+            ?? throw new InvalidOperationException("No terrain");
         frames.Reverse();
         InitialWave = frames[0];
         MiddleWave = frames[frames.Count / 2];

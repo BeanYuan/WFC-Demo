@@ -7,7 +7,8 @@ using UnityEngine.Rendering;
 public static class Contours
 {
     public const float Bevel = .22f;
-    const float Step = .275f; // 2.2 / 8 and 1.65 / 6, so no sample lies on a tile edge
+    const int SamplesX = 8, SamplesZ = 6;
+    const float Step = Island.TileWidth / SamplesX;
     const int Pad = 4;
 
     sealed class Builder
@@ -50,8 +51,8 @@ public static class Contours
             min = Vector2Int.Min(min, island.Cells[c]); max = Vector2Int.Max(max, island.Cells[c]);
         }
         int peak = island.Height[island.Peak];
-        float x0 = (min.x - .5f) * 2.2f - Pad * Step, z0 = (min.y - .5f) * 1.65f - Pad * Step;
-        int w = (max.x - min.x + 1) * 8 + 2 * Pad, h = (max.y - min.y + 1) * 6 + 2 * Pad;
+        float x0 = (min.x - .5f) * Island.TileWidth - Pad * Step, z0 = (min.y - .5f) * Island.TileDepth - Pad * Step;
+        int w = (max.x - min.x + 1) * SamplesX + 2 * Pad, h = (max.y - min.y + 1) * SamplesZ + 2 * Pad;
         Vector2 Node(int i, int j) => new Vector2(x0 + (i + .5f) * Step, z0 + (j + .5f) * Step);
         var fields = new float[peak + 2][];
         for (int level = 1; level <= peak; level++)
@@ -61,7 +62,7 @@ public static class Contours
                 for (int i = 0; i < w; i++)
                 {
                     var p = Node(i, j);
-                    var cell = new Vector2Int(Mathf.RoundToInt(p.x / 2.2f), Mathf.RoundToInt(p.y / 1.65f));
+                    var cell = new Vector2Int(Mathf.RoundToInt(p.x / Island.TileWidth), Mathf.RoundToInt(p.y / Island.TileDepth));
                     f[j * w + i] = heightOf.TryGetValue(cell, out int height) && height >= level ? 1 : 0;
                 }
             Blur(f, w, h, 2);

@@ -2,8 +2,11 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
+// Same order as Look.Palette.
 public enum Paint { Green, Sand, Gray, Dark, Blue, White, Wood, Yellow, Red, Pine, Roof }
 
+// Draws the generator output and steps through it with Back/Next.
+// Island stages: 0 coast, 1 trails, 2 first wave, 3 half wave, 4 terrain, 5 endpoints, 6 east, 7 west, 8 both.
 public class WfcDemo : MonoBehaviour
 {
     public Camera View;
@@ -92,7 +95,8 @@ public class WfcDemo : MonoBehaviour
         return group;
     }
 
-    Vector3 Surface(int i) => new Vector3(island.Cells[i].x * 2.2f, island.Height[i], island.Cells[i].y * 1.65f);
+    // Top centre of cell i.
+    Vector3 Surface(int i) => new Vector3(island.Cells[i].x * Island.TileWidth, island.Height[i], island.Cells[i].y * Island.TileDepth);
 
     void DrawIsland()
     {
@@ -112,6 +116,7 @@ public class WfcDemo : MonoBehaviour
         DrawDecor();
     }
 
+    // Own RNG, so decor never changes the terrain.
     void DrawDecor()
     {
         var rng = new System.Random(Seed * 7919 + 3);
@@ -178,7 +183,7 @@ public class WfcDemo : MonoBehaviour
             else if (Stage == 1) color = i == island.Peak ? Paint.White :
                 island.Cells[i].x > island.Cells[island.Peak].x ? Paint.Yellow : Paint.Red;
             var pos = island.Cells[i];
-            tiles[i].position = new Vector3(pos.x * 2.2f, 0, pos.y * 1.65f);
+            tiles[i].position = new Vector3(pos.x * Island.TileWidth, 0, pos.y * Island.TileDepth);
             tiles[i].GetComponent<MeshFilter>().sharedMesh = Meshes.Tile(size);
             tiles[i].GetComponent<Renderer>().sharedMaterial = paints[(int)color];
         }
